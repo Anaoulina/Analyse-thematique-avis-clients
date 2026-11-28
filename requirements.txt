@@ -1,0 +1,13 @@
+
+# Kafka communication
+kafka-python
+
+# Data processing and Parquet
+pandas
+pyarrow
+
+# MinIO storage
+minio
+
+# Environment configuration
+python-dotenv
