@@ -11,3 +11,9 @@ minio
 
 # Environment configuration
 python-dotenv
+
+# Hugging Face - Amazon Reviews dataset
+datasets
+
+# HTTP streaming from Hugging Face
+requests
