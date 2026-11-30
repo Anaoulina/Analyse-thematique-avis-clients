@@ -1,4 +1,3 @@
-
 # Kafka communication
 kafka-python
 
@@ -17,3 +16,6 @@ datasets
 
 # HTTP streaming from Hugging Face
 requests
+
+# Lakehouse and Distributed Processing (Apache Spark & Hudi integration)
+pyspark>=3.4.0

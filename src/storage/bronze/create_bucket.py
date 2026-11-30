@@ -8,7 +8,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Configuration de la connexion MinIO
-MINIO_ENDPOINT = "minio:9000"
+IS_CONTAINER = os.path.exists("/.dockerenv") or os.getenv("IN_CONTAINER") == "true"
+minio_env = os.getenv("MINIO_ENDPOINT", "minio:9000")
+if not IS_CONTAINER and "minio:9000" in minio_env:
+    MINIO_ENDPOINT = os.getenv("MINIO_LOCAL_ENDPOINT", "localhost:9000")
+else:
+    MINIO_ENDPOINT = minio_env
 MINIO_ACCESS_KEY = os.getenv("MINIO_ROOT_USER")
 MINIO_SECRET_KEY = os.getenv("MINIO_ROOT_PASSWORD")
 

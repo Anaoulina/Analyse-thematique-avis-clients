@@ -1,13 +1,17 @@
 
 import os
 import json
-
 import time
+import sys
+from pathlib import Path
+
+# Résolution automatique du chemin src
+SRC_DIR = Path(__file__).resolve().parent.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
 from kafka.errors import KafkaError
-
 from kafka import KafkaConsumer
-
 from storage.bronze.bronze_writer import write_batch_to_bronze
 
 
@@ -15,9 +19,12 @@ from storage.bronze.bronze_writer import write_batch_to_bronze
 # 1. CONFIGURATION
 # ==========================================
 
-KAFKA_BOOTSTRAP_SERVERS = os.getenv(
-    "KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"
-)
+IS_CONTAINER = os.path.exists("/.dockerenv") or os.getenv("IN_CONTAINER") == "true"
+kafka_env = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
+if not IS_CONTAINER and "kafka:9092" in kafka_env:
+    KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_LOCAL_BOOTSTRAP_SERVERS", "localhost:9092")
+else:
+    KAFKA_BOOTSTRAP_SERVERS = kafka_env
 
 KAFKA_TOPIC = os.getenv("KAFKA_TOPIC", "avis")
 
