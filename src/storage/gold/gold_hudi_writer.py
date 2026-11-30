@@ -12,7 +12,15 @@ Fonctionnalités :
 """
 
 import io
+import sys
+from pathlib import Path
 from datetime import datetime, timezone
+
+# Résolution automatique du chemin src
+SRC_DIR = Path(__file__).resolve().parent.parent.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -41,14 +49,16 @@ def compute_product_metrics(silver_df):
         return pd.DataFrame()
 
     records = []
-    grouped = silver_df.groupby("product_id")
+    df = silver_df.copy()
+    df["sentiment"] = df["sentiment"].fillna("neutre")
+    grouped = df.groupby("product_id")
 
     for product_id, group in grouped:
         total = len(group)
         pos = (group["sentiment"] == "positif").sum()
         neg = (group["sentiment"] == "négatif").sum()
         neu = (group["sentiment"] == "neutre").sum()
-        avg_rating = round(group["rating"].mean(), 2)
+        avg_rating = round(float(group["rating"].mean()), 2)
         pos_ratio = round((pos / total) * 100, 2) if total > 0 else 0.0
 
         records.append({
@@ -72,16 +82,19 @@ def compute_theme_metrics(silver_df):
     if silver_df.empty:
         return pd.DataFrame()
 
-    total_all = len(silver_df)
+    df = silver_df.copy()
+    df["theme"] = df["theme"].fillna("autre")
+    df["sentiment"] = df["sentiment"].fillna("neutre")
+    total_all = len(df)
     records = []
-    grouped = silver_df.groupby("theme")
+    grouped = df.groupby("theme")
 
     for theme, group in grouped:
         total = len(group)
         pos = (group["sentiment"] == "positif").sum()
         neg = (group["sentiment"] == "négatif").sum()
         neu = (group["sentiment"] == "neutre").sum()
-        avg_rating = round(group["rating"].mean(), 2)
+        avg_rating = round(float(group["rating"].mean()), 2)
         theme_share = round((total / total_all) * 100, 2) if total_all > 0 else 0.0
 
         dominant = "positif"
@@ -113,11 +126,19 @@ def compute_temporal_metrics(silver_df):
         return pd.DataFrame()
 
     df = silver_df.copy()
-    # Conversion du timestamp (epoch ms) en date
+    df["sentiment"] = df["sentiment"].fillna("neutre")
+
     try:
-        df["date"] = pd.to_datetime(df["timestamp"], unit="ms", errors="coerce")
+        if pd.api.types.is_numeric_dtype(df["timestamp"]):
+            max_val = df["timestamp"].max()
+            if max_val > 1e11:
+                df["date"] = pd.to_datetime(df["timestamp"], unit="ms", errors="coerce")
+            else:
+                df["date"] = pd.to_datetime(df["timestamp"], unit="s", errors="coerce")
+        else:
+            df["date"] = pd.to_datetime(df["timestamp"], errors="coerce")
     except Exception:
-        df["date"] = pd.to_datetime("now")
+        df["date"] = pd.to_datetime(datetime.now(timezone.utc))
 
     df["period"] = df["date"].dt.strftime("%Y-%m").fillna("2023-01")
 
@@ -129,7 +150,7 @@ def compute_temporal_metrics(silver_df):
         pos = (group["sentiment"] == "positif").sum()
         neg = (group["sentiment"] == "négatif").sum()
         neu = (group["sentiment"] == "neutre").sum()
-        avg_rating = round(group["rating"].mean(), 2)
+        avg_rating = round(float(group["rating"].mean()), 2)
 
         records.append({
             "period": str(period),
@@ -205,16 +226,16 @@ def process_silver_to_gold():
     if spark:
         try:
             print("[*] Exécution des Upserts Hudi Gold avec Apache Spark...")
-            # Products
-            spark_df_prod = spark.createDataFrame(df_products)
-            spark_df_prod.write.format("hudi").options(**get_hudi_gold_product_options()).mode("append").save(
-                f"s3a://{BUCKET_NAME}/{ZONE_GOLD_PRODUCTS}"
-            )
-            # Themes
-            spark_df_theme = spark.createDataFrame(df_themes)
-            spark_df_theme.write.format("hudi").options(**get_hudi_gold_theme_options()).mode("append").save(
-                f"s3a://{BUCKET_NAME}/{ZONE_GOLD_THEMES}"
-            )
+            if not df_products.empty:
+                spark_df_prod = spark.createDataFrame(df_products)
+                spark_df_prod.write.format("hudi").options(**get_hudi_gold_product_options()).mode("append").save(
+                    f"s3a://{BUCKET_NAME}/{ZONE_GOLD_PRODUCTS}"
+                )
+            if not df_themes.empty:
+                spark_df_theme = spark.createDataFrame(df_themes)
+                spark_df_theme.write.format("hudi").options(**get_hudi_gold_theme_options()).mode("append").save(
+                    f"s3a://{BUCKET_NAME}/{ZONE_GOLD_THEMES}"
+                )
             print("[+] Tables Hudi Gold créées et mises à jour avec succès.")
         except Exception as spark_err:
             print(f"[!] Upsert Spark Hudi non abouti ({spark_err}).")

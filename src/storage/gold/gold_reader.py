@@ -5,6 +5,14 @@ Fournit également l'accès aux données pour le tableau de bord Streamlit (Memb
 """
 
 import io
+import sys
+from pathlib import Path
+
+# Résolution automatique du chemin src
+SRC_DIR = Path(__file__).resolve().parent.parent.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
 import pandas as pd
 import pyarrow.parquet as pq
 from storage.config import (
@@ -22,6 +30,9 @@ def load_gold_table(object_path):
     """
     client = get_minio_client()
     try:
+        if not client.bucket_exists(BUCKET_NAME):
+            return pd.DataFrame()
+
         response = client.get_object(BUCKET_NAME, object_path)
         buffer = io.BytesIO(response.read())
         table = pq.read_table(buffer)
@@ -29,8 +40,7 @@ def load_gold_table(object_path):
         response.close()
         response.release_conn()
         return df
-    except Exception as error:
-        print(f"[!] Erreur de lecture de {object_path} : {error}")
+    except Exception:
         return pd.DataFrame()
 
 
@@ -59,16 +69,22 @@ def display_gold_summary():
     print(f"\n--- Métriques Produits ({len(df_p)} produits) ---")
     if not df_p.empty:
         print(df_p.head(5).to_string(index=False))
+    else:
+        print("[*] Aucune donnée produit disponible pour l'instant.")
 
     df_t = get_theme_metrics()
     print(f"\n--- Métriques Thématiques ({len(df_t)} thèmes) ---")
     if not df_t.empty:
         print(df_t.to_string(index=False))
+    else:
+        print("[*] Aucune donnée thématique disponible pour l'instant.")
 
     df_time = get_temporal_metrics()
     print(f"\n--- Métriques Temporelles ({len(df_time)} périodes) ---")
     if not df_time.empty:
         print(df_time.to_string(index=False))
+    else:
+        print("[*] Aucune donnée temporelle disponible pour l'instant.")
 
 
 if __name__ == "__main__":

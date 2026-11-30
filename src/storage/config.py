@@ -3,8 +3,15 @@ Module de configuration centralisé pour le Data Lake MinIO et le Lakehouse Apac
 """
 
 import os
+import sys
+from pathlib import Path
 from dotenv import load_dotenv
 from minio import Minio
+
+# Assurer que 'src' est toujours présent dans sys.path
+SRC_DIR = Path(__file__).resolve().parent.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
 load_dotenv()
 
@@ -12,9 +19,18 @@ load_dotenv()
 # 1. CONFIGURATION MINIO & DATA LAKE
 # ==========================================
 
-# Détection de l'environnement (Docker vs Local)
-DEFAULT_ENDPOINT = "minio:9000" if os.path.exists("/.dockerenv") else "localhost:9000"
-MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", DEFAULT_ENDPOINT)
+# Détection de l'environnement (Dans Docker vs sur la machine hôte)
+IS_CONTAINER = os.path.exists("/.dockerenv") or os.getenv("IN_CONTAINER") == "true"
+
+env_endpoint = os.getenv("MINIO_ENDPOINT")
+if not env_endpoint:
+    MINIO_ENDPOINT = "minio:9000" if IS_CONTAINER else "localhost:9000"
+else:
+    # Si on est sur l'hôte Windows et que la variable vaut 'minio:9000', basculer sur localhost:9000
+    if not IS_CONTAINER and "minio:9000" in env_endpoint:
+        MINIO_ENDPOINT = os.getenv("MINIO_LOCAL_ENDPOINT", "localhost:9000")
+    else:
+        MINIO_ENDPOINT = env_endpoint
 
 MINIO_ROOT_USER = os.getenv("MINIO_ROOT_USER", "minioadmin")
 MINIO_ROOT_PASSWORD = os.getenv("MINIO_ROOT_PASSWORD", "minioadmin")

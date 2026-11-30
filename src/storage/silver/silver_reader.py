@@ -4,6 +4,14 @@ Responsable : Membre 2 (Data Lake & Stockage Lakehouse)
 """
 
 import io
+import sys
+from pathlib import Path
+
+# Résolution automatique du chemin src
+SRC_DIR = Path(__file__).resolve().parent.parent.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
 import pyarrow.parquet as pq
 import pandas as pd
 from storage.config import get_minio_client, BUCKET_NAME, ZONE_SILVER_PREFIX
@@ -14,6 +22,10 @@ def read_silver_reviews(limit=10):
     silver_obj_name = f"{ZONE_SILVER_PREFIX}reviews_silver.parquet"
 
     try:
+        if not client.bucket_exists(BUCKET_NAME):
+            print(f"[*] Le bucket '{BUCKET_NAME}' n'existe pas encore.")
+            return None
+
         response = client.get_object(BUCKET_NAME, silver_obj_name)
         buffer = io.BytesIO(response.read())
         table = pq.read_table(buffer)
@@ -37,7 +49,7 @@ def read_silver_reviews(limit=10):
         return df
 
     except Exception as error:
-        print(f"[!] Erreur de lecture de la couche Silver : {error}")
+        print(f"[*] Information couche Silver : {error}")
         return None
 
 

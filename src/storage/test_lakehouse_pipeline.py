@@ -9,15 +9,23 @@ Valide :
 
 import io
 import json
-import hashlib
+import sys
+from pathlib import Path
 from datetime import datetime, timezone
+
+# Résolution automatique du chemin src
+SRC_DIR = Path(__file__).resolve().parent.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from storage.config import (
     get_minio_client,
     BUCKET_NAME,
-    ZONE_BRONZE_PREFIX
+    ZONE_BRONZE_PREFIX,
+    MINIO_ENDPOINT
 )
 from storage.init_datalake import initialize_datalake
 from storage.silver.silver_hudi_writer import process_bronze_to_silver
@@ -31,12 +39,16 @@ def seed_sample_bronze_if_empty(client):
     Insère des avis de test dans la zone Bronze si celle-ci est vide,
     afin de permettre la validation complète du Lakehouse hors flux Kafka.
     """
-    objects = list(client.list_objects(BUCKET_NAME, prefix=ZONE_BRONZE_PREFIX, recursive=True))
-    parquet_objects = [o for o in objects if o.object_name.endswith(".parquet")]
+    try:
+        objects = list(client.list_objects(BUCKET_NAME, prefix=ZONE_BRONZE_PREFIX, recursive=True))
+        parquet_objects = [o for o in objects if o.object_name.endswith(".parquet")]
 
-    if parquet_objects:
-        print(f"[*] Zone Bronze contient déjà {len(parquet_objects)} fichiers Parquet.")
-        return
+        if parquet_objects:
+            print(f"[*] Zone Bronze contient déjà {len(parquet_objects)} fichiers Parquet.")
+            return True
+    except Exception as err:
+        print(f"[!] Erreur listage Bronze : {err}")
+        return False
 
     print("[*] Zone Bronze vide. Génération d'un lot d'avis Amazon Electronics pour les tests...")
 
@@ -101,25 +113,31 @@ def seed_sample_bronze_if_empty(client):
             "kafka_offset": idx
         })
 
-    table = pa.Table.from_pylist(records)
-    buf = io.BytesIO()
-    pq.write_table(table, buf, compression="snappy")
-    buf.seek(0)
+    try:
+        table = pa.Table.from_pylist(records)
+        buf = io.BytesIO()
+        pq.write_table(table, buf, compression="snappy")
+        buf.seek(0)
 
-    test_obj = f"{ZONE_BRONZE_PREFIX}topic=avis/partition=0/batch_seed_test.parquet"
-    client.put_object(
-        bucket_name=BUCKET_NAME,
-        object_name=test_obj,
-        data=buf,
-        length=buf.getbuffer().nbytes,
-        content_type="application/octet-stream"
-    )
-    print(f"[+] Données de test injectées dans Bronze : {test_obj} ({len(records)} avis, dont 1 doublon).")
+        test_obj = f"{ZONE_BRONZE_PREFIX}topic=avis/partition=0/batch_seed_test.parquet"
+        client.put_object(
+            bucket_name=BUCKET_NAME,
+            object_name=test_obj,
+            data=buf,
+            length=buf.getbuffer().nbytes,
+            content_type="application/octet-stream"
+        )
+        print(f"[+] Données de test injectées dans Bronze : {test_obj} ({len(records)} avis, dont 1 doublon).")
+        return True
+    except Exception as err:
+        print(f"[!] Échec de l'injection test Bronze : {err}")
+        return False
 
 
 def run_full_validation():
     print("==================================================")
     print("       VALIDATION DU LAKEHOUSE HUDI (MEMBRE 2)    ")
+    print(f"  Endpoint MinIO : {MINIO_ENDPOINT}")
     print("==================================================")
 
     test_results = {}
@@ -128,15 +146,19 @@ def run_full_validation():
     try:
         init_ok = initialize_datalake()
         test_results["Initialisation Data Lake MinIO"] = "Passed" if init_ok else "Failed"
+        if not init_ok:
+            print("\n[!] MinIO n'est pas accessible. Assurez-vous que Docker Desktop et les conteneurs sont lancés.")
+            return
     except Exception as e:
         test_results["Initialisation Data Lake MinIO"] = f"Failed ({e})"
+        return
 
     client = get_minio_client()
 
     # Test 2 : Vérification / Seed Bronze
     try:
-        seed_sample_bronze_if_empty(client)
-        test_results["Vérification Zone Bronze"] = "Passed"
+        seeded = seed_sample_bronze_if_empty(client)
+        test_results["Vérification Zone Bronze"] = "Passed" if seeded else "Failed"
     except Exception as e:
         test_results["Vérification Zone Bronze"] = f"Failed ({e})"
 
@@ -182,7 +204,7 @@ def run_full_validation():
     if all_passed:
         print("[SUCCESS] Toutes les étapes du Lakehouse Membre 2 sont validées !")
     else:
-        print("[INFO] Certains tests nécessitent le démarrage des services Docker (MinIO).")
+        print("[INFO] Vérifiez que le conteneur MinIO est bien démarré.")
 
 
 if __name__ == "__main__":

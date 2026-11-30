@@ -12,7 +12,14 @@ Fonctionnalités :
 import io
 import json
 import hashlib
+import sys
+from pathlib import Path
 from datetime import datetime, timezone
+
+# Résolution automatique du chemin src
+SRC_DIR = Path(__file__).resolve().parent.parent.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
 import pandas as pd
 import pyarrow as pa
@@ -48,17 +55,32 @@ def extract_structured_fields(raw_record):
     # Extraction des champs standards Amazon Reviews
     user_id = str(review_dict.get("user_id", "anonymous"))
     product_id = str(review_dict.get("parent_asin") or review_dict.get("asin") or "unknown_product")
-    rating = float(review_dict.get("rating", 3.0))
+    try:
+        rating = float(review_dict.get("rating", 3.0))
+    except (ValueError, TypeError):
+        rating = 3.0
+
     review_title = str(review_dict.get("title", "")).strip()
     review_text = str(review_dict.get("text", "")).strip()
     raw_timestamp = review_dict.get("timestamp", int(datetime.now(timezone.utc).timestamp() * 1000))
-    helpful_vote = int(review_dict.get("helpful_vote", 0))
+    try:
+        helpful_vote = int(review_dict.get("helpful_vote", 0))
+    except (ValueError, TypeError):
+        helpful_vote = 0
+
     verified_purchase = bool(review_dict.get("verified_purchase", False))
 
     # Génération d'un identifiant unique déterministe si non fourni
     kafka_topic = str(raw_record.get("kafka_topic", "avis"))
-    kafka_partition = int(raw_record.get("kafka_partition", 0))
-    kafka_offset = int(raw_record.get("kafka_offset", 0))
+    try:
+        kafka_partition = int(raw_record.get("kafka_partition", 0))
+    except (ValueError, TypeError):
+        kafka_partition = 0
+
+    try:
+        kafka_offset = int(raw_record.get("kafka_offset", 0))
+    except (ValueError, TypeError):
+        kafka_offset = 0
 
     review_id = review_dict.get("review_id")
     if not review_id:
@@ -66,7 +88,6 @@ def extract_structured_fields(raw_record):
         review_id = hashlib.sha256(signature.encode("utf-8")).hexdigest()[:16]
 
     # Baseline sentiment & thème (coordination avec Membre 3)
-    # Permet de tester la couche avant le branchement final du modèle Spark MLlib / LDA
     sentiment = raw_record.get("sentiment")
     if not sentiment:
         if rating >= 4.0:
@@ -78,7 +99,6 @@ def extract_structured_fields(raw_record):
 
     theme = raw_record.get("theme")
     if not theme:
-        # Heuristique simple pour baseline
         text_lower = (review_title + " " + review_text).lower()
         if any(w in text_lower for w in ["livraison", "delivery", "shipping", "reçu", "delay", "colis"]):
             theme = "livraison"
@@ -100,8 +120,8 @@ def extract_structured_fields(raw_record):
         "rating": rating,
         "review_title": review_title,
         "review_text": review_text,
-        "sentiment": sentiment,
-        "theme": theme,
+        "sentiment": str(sentiment),
+        "theme": str(theme),
         "timestamp": int(raw_timestamp),
         "helpful_vote": helpful_vote,
         "verified_purchase": verified_purchase,
@@ -121,27 +141,38 @@ def read_bronze_records(client=None, limit=None):
     if client is None:
         client = get_minio_client()
 
+    try:
+        if not client.bucket_exists(BUCKET_NAME):
+            print(f"[*] Le bucket '{BUCKET_NAME}' n'existe pas encore dans MinIO.")
+            return []
+    except Exception as err:
+        print(f"[!] Erreur de connexion à MinIO : {err}")
+        return []
+
     records = []
-    objects = client.list_objects(BUCKET_NAME, prefix=ZONE_BRONZE_PREFIX, recursive=True)
+    try:
+        objects = client.list_objects(BUCKET_NAME, prefix=ZONE_BRONZE_PREFIX, recursive=True)
+        parquet_objects = [obj.object_name for obj in objects if obj.object_name.endswith(".parquet")]
+        print(f"[*] Objets Parquet trouvés dans Bronze : {len(parquet_objects)}")
 
-    parquet_objects = [obj.object_name for obj in objects if obj.object_name.endswith(".parquet")]
-    print(f"[*] Objets Parquet trouvés dans Bronze : {len(parquet_objects)}")
+        for obj_name in parquet_objects:
+            try:
+                response = client.get_object(BUCKET_NAME, obj_name)
+                buffer = io.BytesIO(response.read())
+                table = pq.read_table(buffer)
+                batch_records = table.to_pylist()
+                records.extend(batch_records)
+                response.close()
+                response.release_conn()
 
-    for obj_name in parquet_objects:
-        try:
-            response = client.get_object(BUCKET_NAME, obj_name)
-            buffer = io.BytesIO(response.read())
-            table = pq.read_table(buffer)
-            batch_records = table.to_pylist()
-            records.extend(batch_records)
-            response.close()
-            response.release_conn()
+                if limit and len(records) >= limit:
+                    records = records[:limit]
+                    break
+            except Exception as error:
+                print(f"[!] Erreur lecture {obj_name} : {error}")
 
-            if limit and len(records) >= limit:
-                records = records[:limit]
-                break
-        except Exception as error:
-            print(f"[!] Erreur lecture {obj_name} : {error}")
+    except Exception as err:
+        print(f"[!] Erreur lors de l'énumération des objets Bronze : {err}")
 
     print(f"[+] Total avis bruts récupérés depuis Bronze : {len(records)}")
     return records
@@ -176,8 +207,6 @@ def process_bronze_to_silver(client=None, limit=None):
 
     # Tentative d'écriture via Spark Hudi
     spark = get_spark_hudi_session("Hudi-Silver-Writer")
-    hudi_success = False
-
     if spark:
         try:
             print("[*] Exécution de l'Upsert Hudi Silver avec Apache Spark...")
@@ -192,25 +221,28 @@ def process_bronze_to_silver(client=None, limit=None):
                 .save(hudi_path)
             )
             print(f"[+] Upsert Hudi Silver réussi sur : {hudi_path}")
-            hudi_success = True
         except Exception as spark_err:
-            print(f"[!] Upsert Spark Hudi non abouti ({spark_err}). Passage en mode Parquet snapshot direct.")
+            print(f"[!] Upsert Spark Hudi non abouti ({spark_err}).")
 
-    # Écriture Parquet snapshot dans MinIO (compatible et directement consultable)
-    table = pa.Table.from_pylist(cleaned_list)
-    buf = io.BytesIO()
-    pq.write_table(table, buf, compression="snappy")
-    buf.seek(0)
+    # Écriture Parquet snapshot dans MinIO
+    try:
+        table = pa.Table.from_pylist(cleaned_list)
+        buf = io.BytesIO()
+        pq.write_table(table, buf, compression="snappy")
+        buf.seek(0)
 
-    silver_obj_name = f"{ZONE_SILVER_PREFIX}reviews_silver.parquet"
-    client.put_object(
-        bucket_name=BUCKET_NAME,
-        object_name=silver_obj_name,
-        data=buf,
-        length=buf.getbuffer().nbytes,
-        content_type="application/octet-stream"
-    )
-    print(f"[+] Snapshot Silver Parquet enregistré dans MinIO : {silver_obj_name}")
+        silver_obj_name = f"{ZONE_SILVER_PREFIX}reviews_silver.parquet"
+        client.put_object(
+            bucket_name=BUCKET_NAME,
+            object_name=silver_obj_name,
+            data=buf,
+            length=buf.getbuffer().nbytes,
+            content_type="application/octet-stream"
+        )
+        print(f"[+] Snapshot Silver Parquet enregistré dans MinIO : {silver_obj_name}")
+    except Exception as err:
+        print(f"[!] Erreur lors de l'enregistrement du Parquet Silver : {err}")
+        return 0
 
     return len(cleaned_list)
 

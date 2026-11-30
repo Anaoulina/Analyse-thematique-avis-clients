@@ -7,26 +7,41 @@ des zones Bronze, Silver et Gold (Architecture Médaillon).
 """
 
 import io
-from minio.error import S3Error
-from storage.config import (
-    get_minio_client,
-    BUCKET_NAME,
-    ZONE_BRONZE_PREFIX,
-    ZONE_SILVER_PREFIX,
-    ZONE_GOLD_PRODUCTS,
-    ZONE_GOLD_THEMES,
-    ZONE_GOLD_TEMPORAL
-)
+import sys
+from pathlib import Path
+
+# Résolution automatique du chemin src pour exécution directe
+SRC_DIR = Path(__file__).resolve().parent.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+try:
+    from minio.error import S3Error
+    from storage.config import (
+        get_minio_client,
+        BUCKET_NAME,
+        MINIO_ENDPOINT,
+        ZONE_BRONZE_PREFIX,
+        ZONE_SILVER_PREFIX,
+        ZONE_GOLD_PRODUCTS,
+        ZONE_GOLD_THEMES,
+        ZONE_GOLD_TEMPORAL
+    )
+except ImportError as err:
+    print(f"[!] Erreur d'import : {err}")
+    print("[*] Assurez-vous d'avoir installé les dépendances via 'pip install -r requirements.txt'")
+    sys.exit(1)
 
 
 def initialize_datalake():
-    client = get_minio_client()
-
     print("==================================================")
     print("  INITIALISATION DU DATA LAKE MINIO (MEMBRE 2)    ")
+    print(f"  Endpoint ciblé : {MINIO_ENDPOINT}")
     print("==================================================")
 
     try:
+        client = get_minio_client()
+
         # 1. Vérification et création du Bucket
         if not client.bucket_exists(BUCKET_NAME):
             client.make_bucket(BUCKET_NAME)
@@ -47,11 +62,10 @@ def initialize_datalake():
 
         for prefix, description in zones:
             marker_name = f"{prefix}.keep"
-            # Créer un marqueur léger si non existant
             try:
                 client.stat_object(BUCKET_NAME, marker_name)
                 print(f"[*] {description} : Déjà initialisée ({prefix})")
-            except S3Error:
+            except Exception:
                 client.put_object(
                     bucket_name=BUCKET_NAME,
                     object_name=marker_name,
@@ -68,7 +82,8 @@ def initialize_datalake():
         return True
 
     except Exception as error:
-        print(f"[!] Erreur lors de l'initialisation du Data Lake : {error}")
+        print(f"\n[!] Impossible de se connecter à MinIO ({MINIO_ENDPOINT}) : {error}")
+        print("[*] Conseil : Vérifiez que les conteneurs Docker sont démarrés avec : docker compose up -d")
         return False
 
 
