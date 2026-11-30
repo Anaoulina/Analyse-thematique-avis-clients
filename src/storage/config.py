@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 from dotenv import load_dotenv
+import urllib3
 from minio import Minio
 
 # Assurer que 'src' est toujours présent dans sys.path
@@ -60,13 +61,18 @@ HUDI_GOLD_THEME_TABLE = "hudi_gold_theme_metrics"
 HUDI_GOLD_TEMPORAL_TABLE = "hudi_gold_temporal_metrics"
 
 
-def get_minio_client():
+def get_minio_client(timeout_seconds=3):
     """
-    Initialise et retourne un client Minio authentifié.
+    Initialise et retourne un client Minio authentifié avec timeout configurable.
     """
+    http_client = urllib3.PoolManager(
+        timeout=urllib3.Timeout(connect=float(timeout_seconds), read=10.0),
+        retries=urllib3.Retry(total=1, backoff_factor=0.2)
+    )
     return Minio(
         MINIO_ENDPOINT,
         access_key=MINIO_ROOT_USER,
         secret_key=MINIO_ROOT_PASSWORD,
-        secure=False
+        secure=False,
+        http_client=http_client
     )
