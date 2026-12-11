@@ -17,5 +17,6 @@ datasets
 # HTTP streaming from Hugging Face
 requests
 
-# Lakehouse and Distributed Processing (Apache Spark & Hudi integration)
-pyspark>=3.4.0
+# Membre 3 runtime is pinned to Spark 3.5.3; see docs/spark_nlp_mllib.md.
+# Hudi and Hadoop AWS are resolved as matching JVM packages in spark_session.py.
+pyspark==3.5.3
