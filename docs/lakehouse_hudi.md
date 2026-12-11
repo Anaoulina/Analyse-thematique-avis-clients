@@ -196,4 +196,60 @@ df_products = get_product_metrics()
 df_themes = get_theme_metrics()
 df_temporal = get_temporal_metrics()
 ```
+
+### Adaptateur Membre 3 → Silver Hudi
+
+`src/storage/silver/m3_hudi_adapter.py` est un adaptateur indépendant. Il laisse
+`silver_hudi_writer.py` et `get_hudi_silver_options()` inchangés. Il lit le
+Parquet M3 à `s3a://customer-reviews/silver/reviews_m3/final_model_1000/enriched/`
+par défaut. `--m3-path` permet de cibler la sortie d'une exécution M3 récente.
+
+L'adaptateur valide les identifiants, la clé composite unique
+`(user_id, rating, timestamp, product_id)` et les attributs requis. Il vérifie
+les égalités de `review_id` et les conflits d'attributs; si les générateurs
+d'ID divergent, la clé composite unique sert au rapprochement. Le `review_id`
+du Hudi M2 reste toujours la clé écrite. Les correspondances ambiguës et les
+mismatches produit/horodatage interrompent la validation. Les lignes M3 ou Hudi
+sans correspondance sont explicitement comptées dans l'aperçu; seules les
+lignes appariées sont envoyées à l'upsert. Hudi upsert conserve les lignes M2
+non appariées.
+
+Les 17 colonnes M2 restent intactes: `review_id`,
+`product_id`, `user_id`, `rating`, `review_title`, `review_text`, `sentiment`,
+`theme`, `timestamp`, `helpful_vote`, `verified_purchase`, `kafka_topic`,
+`kafka_partition`, `kafka_offset`, `batch_id`, `ingestion_timestamp`,
+`processed_timestamp`. L'adaptateur ajoute les colonnes nullables
+`m3_sentiment_prediction`, `m3_sentiment_confidence`,
+`m3_dominant_topic_id` et `m3_topic_description`. Les colonnes M2 `sentiment`
+et `theme` ne sont pas modifiées. Les vecteurs, probabilités vectorielles et
+tableaux de tokens restent dans le handoff ML, hors de Hudi Silver.
+
+Avant tout upsert, l'adaptateur valide les types, les champs requis, les IDs
+nuls/en double, les prédictions, la correspondance et les identifiants
+produit/horodatages. Une ligne invalide interrompt le lot avant le writer. Les options M2 existantes
+restent en vigueur: table `hudi_silver_reviews`, upsert, clé `review_id`,
+partition `product_id`, précombinaison `timestamp`. Une nouvelle valeur M3
+différente à timestamp égal provoque un arrêt. Les colonnes M3 sont ajoutées
+comme champs nullable (Hudi 0.15 prend en charge l'ajout de champs compatibles
+à l'écriture). Le snapshot Parquet est reconstruit depuis toute la table Hudi,
+après commit confirmé, vérification des lignes enrichies et vérification de la
+conservation des lignes non appariées.
+
+Par défaut, la commande est une prévalidation sans écriture. Après génération
+ou sélection du Parquet M3, inspecter l'aperçu:
+
+```powershell
+docker exec reviews-python-app python /app/src/storage/silver/m3_hudi_adapter.py --m3-path s3a://customer-reviews/silver/reviews_m3/final_model_1000/enriched/
+```
+
+La commande avec `--apply` effectue l'upsert; elle ne doit être lancée qu'après
+validation de l'aperçu:
+
+```powershell
+docker exec reviews-python-app python /app/src/storage/silver/m3_hudi_adapter.py --apply
+```
+
+Si le commit ou la vérification échoue, le snapshot n'est pas rafraîchi. Une
+panne lors du rafraîchissement après commit peut toutefois laisser le snapshot
+en retard; l'aperçu suivant permet de vérifier l'état avant une reprise.
 Ces fonctions fournissent directement les données requises pour les graphiques du tableau de bord.
