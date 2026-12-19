@@ -1,4 +1,3 @@
-
 # Kafka communication
 kafka-python
 
@@ -11,3 +10,13 @@ minio
 
 # Environment configuration
 python-dotenv
+
+# Hugging Face - Amazon Reviews dataset
+datasets
+
+# HTTP streaming from Hugging Face
+requests
+
+# Membre 3 runtime is pinned to Spark 3.5.3; see docs/spark_nlp_mllib.md.
+# Hudi and Hadoop AWS are resolved as matching JVM packages in spark_session.py.
+pyspark==3.5.3
